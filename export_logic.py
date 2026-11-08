@@ -2330,9 +2330,9 @@ def export_registry_report(payload, save_path):
     total_idx = keys.index("total") + 1 if "total" in keys else None
     span_end = (total_idx - 1) if total_idx else ncol
     widths = {"stt": 6, "code": 20, "date": 12, "type": 30, "investor": 40, "field": 22, "count": 11,
-              "discount": 16, "total": 18, "file": 34, "path": 60}
+              "discount": 16, "total": 18, "file": 34, "path": 60, "sent": 12, "sentDate": 14}
     money = {"discount", "total"}
-    center = {"stt", "date", "count"}
+    center = {"stt", "date", "count", "sent", "sentDate"}
 
     wb = Workbook()
     ws = wb.active
@@ -2370,6 +2370,15 @@ def export_registry_report(payload, save_path):
             return rec.get("field", "")
         if k == "count":
             return len(rec.get("items", []) or [])
+        if k == "sent":
+            return "Đã gửi" if rec.get("sentAt") else "Chưa gửi"
+        if k == "sentDate":
+            log = rec.get("sentLog") or ([rec.get("sentAt")] if rec.get("sentAt") else [])
+            out = []
+            for d in log:
+                p = str(d or "").split("-")
+                out.append("%s/%s/%s" % (p[2], p[1], p[0]) if len(p) == 3 else str(d))
+            return ", ".join(out)
         if k == "discount":
             return rec.get("discount", 0) or 0
         if k == "total":

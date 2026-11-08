@@ -97,6 +97,25 @@ def _send_to_trash(path):
     else:
         subprocess.run(["gio", "trash", path], check=True)
 
+
+def _shutdown_soon():
+    """Dong cua so sau 0.3s, roi ep ket thuc tien trinh neu sau 4s van chua thoat."""
+    import threading
+    import time
+    Api._allow_close = True
+
+    def _go():
+        time.sleep(0.3)
+        try:
+            if webview.windows:
+                webview.windows[0].destroy()
+        except Exception:
+            pass
+        time.sleep(4)
+        os._exit(0)
+    threading.Thread(target=_go, daemon=True).start()
+
+
 class Api:
     """Các hàm Python được gọi từ JavaScript (window.pywebview.api.<tên_hàm>)."""
 
@@ -133,7 +152,11 @@ class Api:
                 return {"cancelled": True}
             with open(save_path, "w", encoding="utf-8") as f:
                 json.dump(state, f, ensure_ascii=False, indent=2)
-            return {"ok": True, "path": save_path}
+            try:
+                mtime = os.path.getmtime(save_path) * 1000
+            except Exception:
+                mtime = 0
+            return {"ok": True, "path": save_path, "mtime": mtime}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
@@ -287,15 +310,59 @@ class Api:
     _allow_close = False
 
     def close_app(self):
-        import threading
-        Api._allow_close = True
-        def _go():
-            try:
-                webview.windows[0].destroy()
-            except Exception:
-                pass
-        threading.Thread(target=_go, daemon=True).start()
+        """Thoat phan mem sau khi giao dien da hoi luu xong.
+        Doi 0.3s de loi goi nay tra ket qua ve giao dien truoc khi dong cua so (tranh treo tren macOS:
+        neu dong cua so ngay, luong tra ket qua cho cua so da dong se cho mai, phan mem khong thoat duoc).
+        Sau khi dong, neu vi ly do nao do tien trinh van chua ket thuc thi ep thoat."""
+        _shutdown_soon()
         return True
+
+    def machine_name(self):
+        import platform
+        try:
+            return platform.node() or ""
+        except Exception:
+            return ""
+
+    def scan_quote_folder(self, folder, recursive=True, known=None):
+        """Quet thu muc luu tru bao gia (vd thu muc OneDrive/Google Drive dong bo giua cac may).
+        known = {duong_dan: mtime} cac file da biet - file khong doi thi bo qua, chi doc file moi/da sua."""
+        try:
+            if not folder or not os.path.isdir(folder):
+                return {"ok": False, "missing": True, "error": "Không tìm thấy thư mục: " + str(folder)}
+            known = known or {}
+            files, all_paths, count = [], [], 0
+            for root, dirs, names in os.walk(folder):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for nm in names:
+                    if not nm.lower().endswith(".json") or nm.startswith(".") or nm.startswith("~$"):
+                        continue
+                    pth = os.path.join(root, nm)
+                    try:
+                        mtime = os.path.getmtime(pth) * 1000
+                    except Exception:
+                        continue
+                    all_paths.append(pth)
+                    k = known.get(pth)
+                    if k is not None and abs(float(k) - mtime) < 1:
+                        continue
+                    count += 1
+                    if count > 5000:
+                        break
+                    try:
+                        with open(pth, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                    except Exception:
+                        continue
+                    if not isinstance(data, dict) or data.get("_fileType") != "baogia-itd-project":
+                        continue
+                    data.pop("logoDataUri", None)
+                    files.append({"path": pth, "data": data, "mtime": mtime})
+                if not recursive:
+                    break
+            return {"ok": True, "files": files, "all": all_paths}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def reveal_in_folder(self, path):
         """Mo thu muc chua file bao gia (va chon san file do) trong Explorer/Finder."""
@@ -531,18 +598,23 @@ if __name__ == "__main__":
             return True
 
         def ask():
-            try:
-                r = window.evaluate_js("(typeof appCloseRequested === 'function') ? (setTimeout(function(){ appCloseRequested(); }, 0), 'ok') : 'none'")
-            except Exception:
-                r = None
-            if r != "ok":
-                Api._allow_close = True
+            box = {}
+
+            def _eval():
                 try:
-                    window.destroy()
+                    box["r"] = window.evaluate_js("(typeof appCloseRequested === 'function') ? (setTimeout(function(){ appCloseRequested(); }, 0), 'ok') : 'none'")
                 except Exception:
-                    pass
+                    box["r"] = None
+            t = threading.Thread(target=_eval, daemon=True)
+            t.start()
+            t.join(4)
+            if box.get("r") != "ok":
+                # Giao dien khong phan hoi -> cho dong luon, khong de treo
+                _shutdown_soon()
         threading.Thread(target=ask, daemon=True).start()
         return False
 
     window.events.closing += on_closing
     webview.start()
+    # Cua so da dong: ket thuc han tien trinh (tranh cac luong nen con cho lam phan mem "treo" khi thoat, nhat la tren macOS)
+    os._exit(0)

@@ -1149,6 +1149,15 @@
   .sync-item .muted{font-size:11.5px;}
   .sync-n{display:inline-block; font-size:11px; font-weight:700; color:#fff; background:#3a4a8c; border-radius:9px; padding:0 7px; margin-left:4px;}
   .sync-note{margin-top:10px; padding:8px 12px; border-radius:8px; background:#f3f5fb; font-size:12.5px; line-height:1.6; color:var(--ui-ink);}
+
+  /* ===== v17 ===== */
+  .st-chip{display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px; background:#eceff5; color:#5f6680; white-space:nowrap;}
+  .st-chip.sent{background:#e3f1e6; color:#22663a;}
+  .reg-grid.reg-sel{grid-template-columns:34px 44px 150px 90px 100px 170px minmax(150px,1fr) 120px 60px 130px 70px !important;}
+  .reg-stats{grid-template-columns:repeat(5, 1fr) !important;}
+  .sent-box{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:8px; padding:7px 10px; border-radius:8px; background:#f3f5fb; font-size:12.5px;}
+  .sent-box .lb{color:var(--ui-muted);}
+  .sent-box .link-btn{font-size:12px;}
 </style>
 </head>
 <body>
@@ -1220,6 +1229,7 @@
         </div>
         <label class="req-label">Loại báo giá <span class="req">*</span> <span class="muted">(bắt buộc khi lưu)</span></label>
         <select id="quoteType" onchange="onQuoteTypeChange()"></select>
+        <div id="sentStatusBox" class="sent-box"></div>
         <div class="row2">
           <div><label>Chủ đầu tư</label><input type="text" id="investorName" placeholder="Để trống = lấy theo Kính gửi"></div>
           <div><label>Lĩnh vực</label><select id="fieldName" onchange="render()"></select></div>
@@ -1472,15 +1482,19 @@
 
       <div class="settings-group">
         <div class="settings-group-title with-lock">
-          <span>Thư mục lưu báo giá mặc định</span>
+          <span>Thư mục lưu trữ báo giá</span>
           <span class="head-actions"><span class="muted" style="font-size:11.5px;">Tự lưu</span></span>
         </div>
-        <p class="hint" style="margin:0 0 8px;font-size:12.5px;">Khi lưu báo giá, xuất Excel/Word hoặc mở file, hộp chọn vị trí sẽ mở sẵn ở thư mục này. Cần lưu chỗ khác thì chuyển thư mục ngay trong hộp chọn.</p>
+        <p class="hint" style="margin:0 0 8px;font-size:12.5px;">Khi lưu báo giá, xuất Excel/Word hoặc mở file, hộp chọn vị trí sẽ mở sẵn ở thư mục này. Nên chọn 1 thư mục trên OneDrive / Google Drive để các máy của bạn dùng chung: phần mềm tự quét thư mục này và cập nhật sổ Quản lý báo giá.</p>
         <div id="saveDirBox"></div>
         <div style="display:flex;gap:8px;margin-top:8px;">
           <button type="button" class="btn-o" onclick="chooseSaveDir()">Chọn thư mục…</button>
           <button type="button" class="btn-g" onclick="clearSaveDir()">Bỏ đặt</button>
+          <button type="button" class="btn-g" onclick="scanQuoteFolder(true)">Quét ngay</button>
         </div>
+        <label class="checkbox-line" style="margin-top:10px;"><input type="checkbox" id="autoScanChk" onchange="setScanOption('autoScan', this.checked)"> Tự động quét thư mục này mỗi khi mở phần mềm để cập nhật sổ Quản lý báo giá</label>
+        <label class="checkbox-line" style="margin-top:4px;"><input type="checkbox" id="scanSubChk" onchange="setScanOption('scanSub', this.checked)"> Quét cả các thư mục con</label>
+        <div id="scanInfo" class="muted" style="font-size:12px;margin-top:6px;"></div>
       </div>
 
       <div class="settings-group">
@@ -1622,6 +1636,16 @@ let quoteCodeManuallyEdited = false;
 // Số thứ tự báo giá trong ngày: mã tự sinh dạng MMDD-n.YYYY.ITDVN (n = 1, 2, 3... theo số báo giá đã có
 // trong sổ Quản lý báo giá cùng ngày). Giữ cố định cho báo giá đã có số; chỉ cấp số mới khi đổi ngày hoặc Lưu bản mới.
 let quoteSeq = null, quoteSeqDate = '';
+let quoteRevision = 0, quoteSentAt = '', quoteSentLog = [], machineName = '';
+// Sổ thay đổi (quét thư mục, nhập file, đồng bộ, xoá...) -> báo giá MỚI chưa lưu được cấp lại số thứ tự trong ngày.
+// Không tính là "có sửa đổi" nếu trước đó báo giá chưa sửa gì (tránh hỏi lưu vô lý khi đóng).
+function refreshNewQuoteSeq(){
+  if (quoteLoadedFromFile || quoteCodeManuallyEdited || currentFilePath) return;
+  const wasClean = typeof isDirty === 'function' && _cleanSig !== null && !isDirty();
+  quoteSeq = null; quoteSeqDate = '';
+  render(); flushRender();
+  if (wasClean) markClean();
+}
 let currentFileName = '';
 function quoteDateKey(d, m, y){ return `${y || ''}-${String(m || '').padStart(2, '0')}-${String(d || '').padStart(2, '0')}`; }
 function seqFromCode(code){ const mm = /^\d+-(\d+)\./.exec(code || ''); return mm ? parseInt(mm[1], 10) : 0; }
@@ -1713,7 +1737,7 @@ let currentLayout = 'default';
 let appDefaults = {};
 let registry = [];
 const _now = new Date();
-let regFilter = { ptype:'year', y:_now.getFullYear(), qt:Math.ceil((_now.getMonth()+1)/3), m:_now.getMonth()+1,
+let regFilter = { sent:'all', ptype:'year', y:_now.getFullYear(), qt:Math.ceil((_now.getMonth()+1)/3), m:_now.getMonth()+1,
   from:_now.getFullYear()+'-01-01', to:_now.getFullYear()+'-12-31', type:'all', investor:'all', field:'all', text:'', group:'none' };
 let regOpen = {};
 // Cac o so lieu it thay doi (VAT/TN chung, bang ty le Cql) mac dinh khoa/mo, tranh sua nham —
@@ -2765,6 +2789,7 @@ function renderNow(){
   }
   const quoteCode = document.getElementById('quoteCode').value;
   updateQuoteTitle();
+  renderSentStatus();
   const recipient = document.getElementById('recipient').value;
   const introPrefix = document.getElementById('introPrefix').value;
   const fixedClause = document.getElementById('fixedClauseInput').value;
@@ -3972,6 +3997,9 @@ function collectFullState(){
     _fileType: 'baogia-itd-project',
     _version: 2,
     quoteUid,
+    revision: quoteRevision || 0,
+    sentAt: quoteSentAt || '',
+    sentLog: (quoteSentLog || []).slice(),
     quoteType,
     investorName: document.getElementById('investorName').value,
     fieldName: getFieldName(),
@@ -4066,14 +4094,18 @@ async function saveQuoteFile(asNew, opts){
     return false;
   }
   const restorePrev = () => { quoteUid = prevUid; quoteSeq = prevSeq; quoteSeqDate = prevSeqDate; render(); };
-  const state = collectFullState();
+  if (asNew){ quoteRevision = 0; quoteSentAt = ''; quoteSentLog = []; }   // bản mới = báo giá mới, chưa gửi
+  const state = stampStateForSave(collectFullState());
 
   if (window.pywebview){
     const path = asNew ? null : (currentFilePath || null);
     const result = await window.pywebview.api.save_quote_project(state, path);
     if (result && result.ok){
       currentFilePath = result.path;
-      upsertRegistry(buildRegistryRecord(result.path));
+      quoteRevision = state.revision;
+      const recSaved = buildRegistryRecord(result.path);
+      if (result.mtime) recSaved.fileMtime = result.mtime;
+      upsertRegistry(recSaved);
       updateQuoteTitle();
       quoteLoadedFromFile = true;
       originalQuoteDate = quoteDateKey(document.getElementById('qDay').value, document.getElementById('qMonth').value, document.getElementById('qYear').value);
@@ -4293,6 +4325,9 @@ function applyLoadedQuoteData(rawData){
     setFieldName(data.fieldName || '');
     originalQuoteDate = quoteDateKey(data.qDay, data.qMonth, data.qYear);
     quoteUid = data.quoteUid || newUid();
+    quoteRevision = parseInt(data.revision, 10) || 0;
+    quoteSentAt = data.sentAt || '';
+    quoteSentLog = Array.isArray(data.sentLog) ? data.sentLog.slice() : (data.sentAt ? [data.sentAt] : []);
     syncAllPcts = !!data.syncAllPcts;
     if (data.tableStyles) tableStyles = Object.assign(tableStyles, JSON.parse(JSON.stringify(data.tableStyles)));
     document.getElementById('footerOffsetCm').value = data.footerOffsetCm || 1;
@@ -4428,7 +4463,7 @@ function setMainTab(tab){
   if (rowModal && tab !== 'items') closeRowModal();
   if (tab !== 'params' && paramsUnlocked){ paramsUnlocked = false; }
   if (tab === 'params' || activeMainTab === 'params') setTimeout(applyParamsLock, 0);
-  if (tab === 'params') renderSaveDir();
+  if (tab === 'params'){ renderSaveDir(); renderScanOptions(); }
   activeMainTab = tab;
   document.querySelectorAll('.tab1').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.dataset.pane === tab));
@@ -5132,6 +5167,7 @@ function printQuote(){
   flushRender();
   updatePageNumbers();
   window.print();
+  markQuoteSent();
 }
 
 // ---------- Zoom / bố cục xem trước ----------
@@ -5313,6 +5349,7 @@ async function loadAppData(){
   renderSaveDir();
   render();
   if (!quoteLoadedFromFile) markClean();
+  initMachineAndScan();
 }
 let appDataLoaded = false;
 function initAppDataOnce(){ if (appDataLoaded) return; appDataLoaded = true; loadAppData(); }
@@ -5336,6 +5373,7 @@ function buildRegistryRecord(filePath){
     investor, field: getFieldName(),
     items, discount: Math.round(st.discountEnabled ? (st.discountAmount || 0) : 0), total: Math.round(st.grandTotal || 0),
     filePath: filePath || currentFilePath || '', savedAt: new Date().toISOString(),
+    sentAt: quoteSentAt || '', sentLog: (quoteSentLog || []).slice(), revision: quoteRevision || 0, savedOn: machineName || '',
     fp: quoteFingerprint(collectFullState())
   };
 }
@@ -5367,6 +5405,8 @@ function regFilteredList(){
     if (F.type !== 'all' && r.type !== F.type) return false;
     if (F.investor !== 'all' && r.investor !== F.investor) return false;
     if (F.field !== 'all' && r.field !== F.field) return false;
+    if (F.sent === 'sent' && !r.sentAt) return false;
+    if (F.sent === 'unsent' && r.sentAt) return false;
     if (txt && (`${r.code} ${r.type} ${r.investor} ${r.field} ${r.filePath || ''} ` + (r.items || []).map(i => i.name).join(' ')).toLowerCase().indexOf(txt) < 0) return false;
     return true;
   }).sort((a, b) => (a.date < b.date ? 1 : (a.date > b.date ? -1 : 0)));
@@ -5411,6 +5451,7 @@ function renderRegistry(){
         <div style="text-align:center;">${stt}</div>
         <div><button type="button" class="reg-code" onclick="toggleRegRow('${r.uid}')"><span style="display:inline-block;transform:rotate(${open ? 90 : 0}deg);">›</span>${esc(r.code)}</button></div>
         <div>${regDmy(r.date)}</div>
+        <div>${r.sentAt ? `<span class="st-chip sent" title="Đã gửi (xuất PDF): ${esc((r.sentLog && r.sentLog.length ? r.sentLog : [r.sentAt]).map(regDmy).join(', '))}">Đã gửi ${regDmy(r.sentAt).slice(0, 5)}</span>` : '<span class="st-chip">Chưa gửi</span>'}</div>
         <div><span class="reg-type">${esc(r.type || '(chưa phân loại)')}</span></div>
         <div class="ell" title="${esc(r.investor)}">${esc(r.investor)}</div>
         <div class="ell">${esc(r.field)}</div>
@@ -5444,6 +5485,7 @@ function renderRegistry(){
       <div class="ttl-lg">Quản lý báo giá</div>
       <div class="pane-title-actions">
         <button type="button" class="btn-o" onclick="importQuoteFilesToRegistry()" title="Chọn một hoặc nhiều file báo giá (.json) để đọc và cập nhật vào sổ, không mở lên soạn thảo">Cập nhật từ file báo giá…</button>
+        ${saveDirValue() ? `<button type="button" class="btn-o" onclick="scanQuoteFolder(true)" title="Quét thư mục lưu trữ báo giá để cập nhật sổ">Quét thư mục báo giá</button>` : ''}
         <button type="button" class="btn-o" onclick="openSyncDialog()" title="Xuất / nhập file đồng bộ sổ Quản lý báo giá và tham số với máy khác">Đồng bộ máy khác…</button>
         <button type="button" class="btn-danger-o" onclick="deleteAllRegistry()" ${registry.length ? '' : 'disabled'}>Xoá toàn bộ sổ</button>
         <button type="button" class="btn-f" onclick="openReportDialog()">Xuất báo cáo…</button>
@@ -5464,6 +5506,7 @@ function renderRegistry(){
       <div class="reg-line">
         <div><label>Loại báo giá</label><select onchange="setRegFilter({type:this.value})"><option value="all">Tất cả loại báo giá</option>${types.map(t => `<option ${F.type===t?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
         <div><label>Chủ đầu tư</label><select onchange="setRegFilter({investor:this.value})"><option value="all">Tất cả chủ đầu tư</option>${invs.map(t => `<option ${F.investor===t?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
+        <div><label>Trạng thái</label><select onchange="setRegFilter({sent:this.value})"><option value="all" ${F.sent==='all'?'selected':''}>Tất cả</option><option value="sent" ${F.sent==='sent'?'selected':''}>Đã gửi</option><option value="unsent" ${F.sent==='unsent'?'selected':''}>Chưa gửi</option></select></div>
         <div><label>Lĩnh vực</label><select onchange="setRegFilter({field:this.value})"><option value="all">Tất cả lĩnh vực</option>${fields.map(t => `<option ${F.field===t?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
         <div style="flex:1;"><label>Tìm kiếm</label><input type="text" value="${esc(F.text)}" placeholder="Số báo giá, chủ đầu tư, hạng mục..." onchange="setRegFilter({text:this.value})" style="width:100%;"></div>
       </div>
@@ -5480,11 +5523,12 @@ function renderRegistry(){
       <div class="stat"><div class="k">Số báo giá</div><div class="v">${list.length}</div></div>
       <div class="stat"><div class="k">Tổng giá trị</div><div class="v">${mil(total)}</div></div>
       <div class="stat"><div class="k">Bình quân / báo giá</div><div class="v">${list.length ? mil(total / list.length) : '0'}</div></div>
+      <div class="stat"><div class="k">Đã gửi / Chưa gửi</div><div class="v">${list.filter(r => r.sentAt).length} / ${list.filter(r => !r.sentAt).length}</div></div>
       <div class="stat"><div class="k">Số chủ đầu tư</div><div class="v">${new Set(list.map(r => r.investor)).size}</div></div>
     </div>
     <div class="reg-table">
       ${(() => { const n = list.filter(r => regSel.has(r.uid)).length; return n ? `<div class="reg-selbar"><strong>Đã chọn ${n} báo giá</strong><button type="button" class="link-btn" onclick="regSel.clear(); renderRegistry();">Bỏ chọn</button><span class="sp"></span><button type="button" class="btn-danger" onclick="deleteSelectedRegistry()">Xoá ${n} báo giá đã chọn khỏi sổ</button></div>` : ''; })()}
-      <div class="reg-grid reg-sel reg-h"><div><input type="checkbox" ${list.length && list.every(r => regSel.has(r.uid)) ? 'checked' : ''} onchange="toggleRegSelAll(this.checked)" aria-label="Chọn tất cả" title="Chọn tất cả báo giá đang hiển thị"></div><div style="text-align:center;">STT</div><div>Số báo giá</div><div>Ngày</div><div>Loại báo giá</div><div>Chủ đầu tư</div><div>Lĩnh vực</div><div style="text-align:center;">Hạng mục</div><div style="text-align:right;">Giá trị (đ)</div><div></div></div>
+      <div class="reg-grid reg-sel reg-h"><div><input type="checkbox" ${list.length && list.every(r => regSel.has(r.uid)) ? 'checked' : ''} onchange="toggleRegSelAll(this.checked)" aria-label="Chọn tất cả" title="Chọn tất cả báo giá đang hiển thị"></div><div style="text-align:center;">STT</div><div>Số báo giá</div><div>Ngày</div><div>Trạng thái</div><div>Loại báo giá</div><div>Chủ đầu tư</div><div>Lĩnh vực</div><div style="text-align:center;">Hạng mục</div><div style="text-align:right;">Giá trị (đ)</div><div></div></div>
       ${groups.map(g => `${g.title ? `<div class="reg-grp"><strong style="color:var(--ui-navy);">${esc(g.title)}</strong><span class="muted">${g.rows.length} báo giá</span><strong style="margin-left:auto;">${fmt(g.subtotal)}</strong></div>` : ''}${g.rows.map(rowHtml).join('')}`).join('')}
       ${list.length ? '' : '<div style="padding:24px;text-align:center;color:var(--ui-muted);">Chưa có báo giá nào trong kỳ / bộ lọc đã chọn. Báo giá sẽ tự vào sổ khi bấm “Lưu” hoặc “Lưu bản mới”.</div>'}
       <div class="reg-total"><span>Tổng cộng ${regPeriodLabel()} — ${list.length} báo giá</span><span>${fmt(total)} đ</span></div>
@@ -5560,7 +5604,9 @@ function registryRecordFromQuoteData(raw, filePath, fileName){
       uid: data.quoteUid || ('f' + _hashStr(String(filePath || fileName || '') + '|' + (data.quoteCode || ''))),
       code: data.quoteCode || '', date: quoteDateKey(data.qDay, data.qMonth, data.qYear), type: data.quoteType || '',
       investor, field: resolveFieldName(data.fieldName), items, discount, total,
-      filePath: filePath || '', savedAt: new Date().toISOString()
+      filePath: filePath || '', savedAt: data.savedAt || new Date().toISOString(),
+      sentAt: data.sentAt || '', sentLog: Array.isArray(data.sentLog) ? data.sentLog.slice() : (data.sentAt ? [data.sentAt] : []),
+      revision: parseInt(data.revision, 10) || 0, savedOn: data.savedOn || ''
     };
   } finally {
     salaryTable = keepSalary;
@@ -5569,7 +5615,7 @@ function registryRecordFromQuoteData(raw, filePath, fileName){
 }
 // "Dấu vân tay" nội dung báo giá: bỏ qua các thông tin không phải nội dung (mã nội bộ, số báo giá, thời
 // điểm lưu, tab đang chọn, logo, mật khẩu) -> 2 file khác tên/khác số nhưng nội dung giống hệt sẽ trùng dấu.
-const FP_SKIP_KEYS = new Set(['_savedAt', 'savedAt', '_version', 'quoteUid', 'activeDetailTab', 'logoDataUri', 'quoteCode', 'quoteSeq', 'quoteSeqDate', 'quoteCodeManuallyEdited', 'editPassword']);
+const FP_SKIP_KEYS = new Set(['_savedAt', 'savedAt', 'savedOn', 'revision', 'sentAt', 'sentLog', '_version', 'quoteUid', 'activeDetailTab', 'logoDataUri', 'quoteCode', 'quoteSeq', 'quoteSeqDate', 'quoteCodeManuallyEdited', 'editPassword']);
 function canonicalJson(v){
   if (Array.isArray(v)) return '[' + v.map(canonicalJson).join(',') + ']';
   if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canonicalJson(v[k])).join(',') + '}';
@@ -5581,7 +5627,9 @@ function quoteFingerprint(data){
   return _hashStr(canonicalJson(o));
 }
 const fileBase = p => String(p || '').split(/[\\/]/).pop();
-async function importQuoteRecords(files){
+async function importQuoteRecords(files, opts){
+  opts = opts || {};
+  const scan = opts.mode === 'scan';
   let added = 0, updated = 0, removedDupRecords = 0;
   const errors = [], entries = [], dupGroups = [];
   files.forEach(f => {
@@ -5590,6 +5638,7 @@ async function importQuoteRecords(files){
     try {
       const rec = registryRecordFromQuoteData(f.data, f.path || '', f.name || '');
       rec.fp = quoteFingerprint(f.data);
+      if (f.mtime) rec.fileMtime = f.mtime;
       entries.push({ rec, label, mtime: f.mtime || 0 });
     } catch (e){ errors.push(fileBase(label) + ': ' + (e && e.message ? e.message : e)); }
   });
@@ -5598,7 +5647,8 @@ async function importQuoteRecords(files){
   entries.forEach(e => { if (!byFp.has(e.rec.fp)) byFp.set(e.rec.fp, []); byFp.get(e.rec.fp).push(e); });
   // File trong sổ (khác đường dẫn) có cùng nội dung: kiểm tra file đó còn tồn tại không (bị di chuyển/đổi tên thì cập nhật đường dẫn)
   const batchPaths = new Set(entries.map(e => e.rec.filePath).filter(Boolean));
-  const extPaths = registry.filter(r => r.fp && byFp.has(r.fp) && r.filePath && !batchPaths.has(r.filePath)).map(r => r.filePath);
+  const batchUids = new Set(entries.map(e => e.rec.uid));
+  const extPaths = registry.filter(r => r.filePath && !batchPaths.has(r.filePath) && ((r.fp && byFp.has(r.fp)) || batchUids.has(r.uid))).map(r => r.filePath);
   let alive = {};
   if (extPaths.length && window.pywebview && window.pywebview.api && window.pywebview.api.paths_exist){
     try { alive = await window.pywebview.api.paths_exist(extPaths) || {}; } catch (e){ alive = {}; }
@@ -5621,7 +5671,9 @@ async function importQuoteRecords(files){
       if (i < 0) i = registry.findIndex(r => r.fp === fp && r.filePath && !alive[r.filePath] && !batchPaths.has(r.filePath)); // file cũ đã bị di chuyển/đổi tên
       if (i < 0){
         const j = registry.findIndex(r => r.uid === rec.uid);
-        if (j >= 0 && (!registry[j].filePath || registry[j].filePath === rec.filePath)) i = j;
+        // Cùng mã nội bộ: là CHÍNH báo giá đó (sửa/lưu ở máy khác, hoặc file đã chuyển chỗ) -> cập nhật đè lên bản ghi cũ,
+        // trừ khi file cũ vẫn còn nguyên trên máy (khi đó là bản sao chép tay thành báo giá khác).
+        if (j >= 0 && (!registry[j].filePath || registry[j].filePath === rec.filePath || !alive[registry[j].filePath])) i = j;
         else if (j >= 0) rec.uid = rec.uid + '@' + _hashStr(rec.filePath || keeper.label); // trùng mã nội bộ nhưng là báo giá khác
       }
       if (takenUids.has(rec.uid)) rec.uid = rec.uid + '@' + _hashStr(keeper.label);
@@ -5642,8 +5694,12 @@ async function importQuoteRecords(files){
   });
   if (added || updated || removedDupRecords){ persistRegistry(); renderFieldList(); }
   if (activeMainTab === 'registry') renderRegistry();
-  if (!quoteLoadedFromFile && !quoteCodeManuallyEdited && !currentFilePath){ quoteSeq = null; quoteSeqDate = ''; render(); }
+  refreshNewQuoteSeq();
   const dupCount = dupGroups.reduce((n, g) => n + g.cands.length - 1, 0);
+  if (scan){
+    if (added || updated) showToast(`Đã quét thư mục lưu trữ báo giá: ${added} báo giá mới, ${updated} báo giá được cập nhật` + (dupCount ? `, bỏ qua ${dupCount} file trùng nội dung` : '') + '.');
+    return { added, updated, dupCount, errors: errors.length };
+  }
   const msg = `Đã cập nhật sổ: ${added} báo giá mới, ${updated} báo giá cập nhật lại` + (dupCount ? `, bỏ qua ${dupCount} file trùng nội dung` : '') + (errors.length ? `, ${errors.length} file lỗi` : '') + '.';
   showToast(msg);
   if (dupGroups.length) showDuplicateDialog(dupGroups, msg, errors);
@@ -6325,7 +6381,7 @@ async function deleteRegistryUids(uids, label){
   registry = registry.filter(r => !set.has(r.uid));
   uids.forEach(u => regSel.delete(u));
   await persistRegistry();
-  if (!quoteLoadedFromFile && !quoteCodeManuallyEdited && !currentFilePath){ quoteSeq = null; quoteSeqDate = ''; render(); markClean(); }
+  refreshNewQuoteSeq();
   renderFieldList(); renderRegistry();
   showToast(`Đã xoá ${uids.length} báo giá khỏi sổ.`);
 }
@@ -6337,6 +6393,7 @@ async function deleteAllRegistry(){ await deleteRegistryUids(registry.map(r => r
 const REPORT_FIELDS = [
   { k: 'stt', label: 'STT', on: true }, { k: 'code', label: 'Số báo giá', on: true }, { k: 'date', label: 'Ngày', on: true },
   { k: 'type', label: 'Loại báo giá', on: true }, { k: 'investor', label: 'Chủ đầu tư / Kính gửi', on: true }, { k: 'field', label: 'Lĩnh vực', on: true },
+  { k: 'sent', label: 'Trạng thái gửi', on: true }, { k: 'sentDate', label: 'Ngày gửi', on: false },
   { k: 'count', label: 'Số hạng mục', on: true }, { k: 'discount', label: 'Giảm giá', on: false }, { k: 'total', label: 'Giá trị báo giá', on: true },
   { k: 'file', label: 'Tên file', on: false }, { k: 'path', label: 'Thư mục / đường dẫn file', on: false }
 ];
@@ -6387,6 +6444,8 @@ function reportCellValue(k, r, stt){
     case 'investor': return r.investor || '';
     case 'field': return r.field || '';
     case 'count': return (r.items || []).length;
+    case 'sent': return r.sentAt ? 'Đã gửi' : 'Chưa gửi';
+    case 'sentDate': return r.sentAt ? (r.sentLog && r.sentLog.length ? r.sentLog : [r.sentAt]).map(regDmy).join(', ') : '';
     case 'discount': return r.discount || 0;
     case 'total': return r.total || 0;
     case 'file': return fileBase(r.filePath || '');
@@ -6570,7 +6629,7 @@ async function applySyncImport(sec, keys, applyNow){
     if (added) await persistRegistry();
     msgs.push(`sổ: thêm ${added} báo giá mới` + (skipped ? `, bỏ qua ${skipped} báo giá đã có (giữ nguyên dữ liệu máy này)` : ''));
     if (codeClash.length) setTimeout(() => alert(`Lưu ý: ${codeClash.length} báo giá mới nhận về có số trùng với báo giá khác đã có trên máy này:\n` + codeClash.slice(0, 15).join('\n') + (codeClash.length > 15 ? '\n...' : '') + '\n\nCác báo giá này vẫn được thêm vào sổ để không mất dữ liệu — bạn kiểm tra lại số báo giá.'), 50);
-    if (!quoteLoadedFromFile && !quoteCodeManuallyEdited && !currentFilePath){ quoteSeq = null; quoteSeqDate = ''; }
+    refreshNewQuoteSeq();
   }
   if (keys.includes('types') && Array.isArray(sec.types)){
     const merged = sec.types.concat(quoteTypes.filter(t => !sec.types.includes(t)));
@@ -6602,6 +6661,110 @@ async function applySyncImport(sec, keys, applyNow){
   render();
   if (activeMainTab === 'registry') renderRegistry();
   showToast('Đã đồng bộ: ' + msgs.join('; ') + (applyNow && paramKeys.length ? ' — đã áp dụng vào báo giá đang mở' : ''));
+}
+
+// =====================================================================================================
+// v17: Trạng thái Đã gửi / Chưa gửi (theo lần xuất PDF), số lần lưu (revision) để nhận đúng báo giá đã
+//      sửa ở máy khác, tự quét thư mục lưu trữ báo giá (OneDrive / Google Drive...) khi mở phần mềm.
+// =====================================================================================================
+function todayKey(){ const n = new Date(); return `${n.getFullYear()}-${pad2(n.getMonth() + 1)}-${pad2(n.getDate())}`; }
+// Ghi dấu lần lưu: tăng số lần lưu, thời điểm lưu, tên máy lưu — dùng để các máy khác nhận ra bản sửa mới nhất
+function stampStateForSave(state){
+  state.revision = (quoteRevision || 0) + 1;
+  state.savedAt = new Date().toISOString();
+  state.savedOn = machineName || '';
+  return state;
+}
+function renderSentStatus(){
+  const box = document.getElementById('sentStatusBox');
+  if (!box) return;
+  if (quoteSentAt){
+    const all = (quoteSentLog && quoteSentLog.length ? quoteSentLog : [quoteSentAt]).map(regDmy);
+    box.innerHTML = `<span class="lb">Trạng thái:</span><span class="st-chip sent">Đã gửi ngày ${regDmy(quoteSentAt)}</span>${all.length > 1 ? `<span class="muted">Các lần xuất PDF: ${esc(all.join(', '))}</span>` : ''}<button type="button" class="link-btn" onclick="unmarkQuoteSent()">Đánh dấu chưa gửi</button>`;
+  } else {
+    box.innerHTML = `<span class="lb">Trạng thái:</span><span class="st-chip">Chưa gửi</span><span class="muted">Tự chuyển sang "Đã gửi" khi bấm In / Xuất PDF</span>`;
+  }
+}
+// Ghi trạng thái gửi vào file báo giá (nếu báo giá đã lưu và không có sửa đổi nào khác chưa lưu) + sổ
+async function persistSentStatus(wasDirty){
+  const rIdx = registry.findIndex(r => r.uid === quoteUid);
+  if (rIdx >= 0){ registry[rIdx].sentAt = quoteSentAt || ''; registry[rIdx].sentLog = (quoteSentLog || []).slice(); persistRegistry(); }
+  if (activeMainTab === 'registry') renderRegistry();
+  if (!wasDirty && currentFilePath && hasApi('save_quote_project')){
+    try {
+      const state = stampStateForSave(collectFullState());
+      const r = await window.pywebview.api.save_quote_project(state, currentFilePath);
+      if (r && r.ok){
+        quoteRevision = state.revision;
+        const rec = buildRegistryRecord(r.path); if (r.mtime) rec.fileMtime = r.mtime;
+        upsertRegistry(rec);
+        markClean();
+        return true;
+      }
+    } catch (e){ console.error(e); }
+  }
+  return false;
+}
+async function markQuoteSent(){
+  const wasDirty = isDirty();
+  const t = todayKey();
+  if (!quoteSentAt) quoteSentAt = t;
+  if (!quoteSentLog.length || quoteSentLog[quoteSentLog.length - 1] !== t) quoteSentLog.push(t);
+  renderSentStatus();
+  const saved = await persistSentStatus(wasDirty);
+  showToast(`Đã ghi nhận báo giá ĐÃ GỬI ngày ${regDmy(t)}` + (saved ? ' — đã cập nhật vào file báo giá.' : (currentFilePath ? ' — nhớ bấm Lưu để ghi vào file.' : ' — nhớ Lưu báo giá để ghi nhận vào sổ.')));
+}
+async function unmarkQuoteSent(){
+  const wasDirty = isDirty();
+  quoteSentAt = ''; quoteSentLog = [];
+  renderSentStatus();
+  const saved = await persistSentStatus(wasDirty);
+  showToast('Đã chuyển báo giá về trạng thái CHƯA GỬI' + (saved ? ' — đã cập nhật vào file.' : ''));
+}
+
+// ---------- Quét thư mục lưu trữ báo giá ----------
+function scanOpts(){ const d = appDefaults || {}; return { autoScan: d.autoScan !== false, scanSub: d.scanSub !== false }; }
+async function setScanOption(k, v){
+  appDefaults = Object.assign({}, appDefaults || {}, { [k]: !!v });
+  try { if (hasApi('save_defaults')) await window.pywebview.api.save_defaults({ [k]: !!v }); else lsSet('baogia_defaults', appDefaults); } catch (e){}
+}
+function renderScanOptions(){
+  const o = scanOpts();
+  const a = document.getElementById('autoScanChk'), b = document.getElementById('scanSubChk'), info = document.getElementById('scanInfo');
+  if (a) a.checked = o.autoScan;
+  if (b) b.checked = o.scanSub;
+  const last = (appDefaults || {}).lastScan;
+  if (info) info.textContent = saveDirValue() ? (last ? 'Lần quét gần nhất: ' + new Date(last).toLocaleString('vi-VN') : 'Chưa quét lần nào.') : 'Chọn thư mục để bật tự động quét.';
+}
+let _scanning = false;
+async function scanQuoteFolder(manual){
+  const dir = saveDirValue();
+  if (!dir){ if (manual) showToast('Chưa đặt thư mục lưu trữ báo giá (tab Tham số & thiết lập).'); return; }
+  if (!hasApi('scan_quote_folder')){ if (manual) alert('Chức năng quét thư mục chỉ dùng được trong phần mềm desktop.'); return; }
+  if (_scanning) return;
+  _scanning = true;
+  try {
+    if (manual) showToast('Đang quét thư mục báo giá…');
+    const known = {};
+    if (!manual) registry.forEach(r => { if (r.filePath && r.fileMtime) known[r.filePath] = r.fileMtime; });
+    const res = await window.pywebview.api.scan_quote_folder(dir, scanOpts().scanSub, known);
+    if (!res || !res.ok){
+      if (manual || (res && res.missing)) showToast('Không quét được thư mục báo giá: ' + ((res && res.error) || 'không rõ nguyên nhân'));
+      return;
+    }
+    let out = { added: 0, updated: 0 };
+    if (res.files && res.files.length) out = await importQuoteRecords(res.files, { mode: 'scan' }) || out;
+    appDefaults = Object.assign({}, appDefaults || {}, { lastScan: new Date().toISOString() });
+    try { if (hasApi('save_defaults')) window.pywebview.api.save_defaults({ lastScan: appDefaults.lastScan }); } catch (e){}
+    renderScanOptions();
+    if (manual && !(out.added || out.updated)) showToast('Đã quét thư mục báo giá — sổ đã cập nhật đầy đủ, không có báo giá mới hay báo giá sửa đổi.');
+    if (activeMainTab === 'registry') renderRegistry();
+  } finally { _scanning = false; }
+}
+async function initMachineAndScan(){
+  try { if (hasApi('machine_name')) machineName = await window.pywebview.api.machine_name() || ''; } catch (e){}
+  renderScanOptions();
+  if (saveDirValue() && scanOpts().autoScan) setTimeout(() => scanQuoteFolder(false), 400);
 }
 
 // Báo giá mới: ngày báo giá lấy theo ngày hiện tại của máy (mở báo giá đã lưu thì dùng ngày trong file)
