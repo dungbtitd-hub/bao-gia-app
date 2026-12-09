@@ -899,6 +899,15 @@
   .ctl{display:flex; gap:3px; justify-content:center;}
   .mini{padding:2px 6px; border:1px solid var(--ui-field); background:#fff; border-radius:6px; cursor:pointer; color:var(--ui-navy); font-weight:700; font-size:12px; line-height:1.2;}
   .mini:disabled{opacity:.3; cursor:default;}
+  /* Đổi vị trí dòng: tay nắm kéo thả + vạch báo vị trí thả */
+  .trow > .grip{padding:8px 0; display:flex; justify-content:center; color:#a8b2cb; cursor:grab; font-size:14px; line-height:1; letter-spacing:-2px; touch-action:none; user-select:none;}
+  .trow > .grip:hover{color:var(--ui-navy);}
+  body.row-reordering, body.row-reordering *{cursor:grabbing !important; user-select:none !important;}
+  .trow.rd-src{opacity:.38; background:#eef2fb;}
+  .rd-line{position:fixed; height:0; border-top:3px solid #2f6fe4; z-index:2500; pointer-events:none;}
+  .rd-line::before{content:''; position:absolute; left:-5px; top:-7px; width:8px; height:8px; border:3px solid #2f6fe4; border-radius:50%; background:#fff;}
+  .rd-line span{position:absolute; right:0; top:-22px; background:#2f6fe4; color:#fff; font:700 11px/1 Arial, sans-serif; padding:4px 7px; border-radius:5px; white-space:nowrap;}
+  .move-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; font-size:12.5px; color:#4a5470;}
   .tbl-foot{display:flex; gap:8px; flex-wrap:wrap; padding:10px 14px; border-top:1px solid var(--ui-line-soft); background:#fafbfe;}
   .tbl-foot .right{margin-left:auto;}
   .lump{padding:14px 16px; display:flex; align-items:flex-end; gap:14px; flex-wrap:wrap;}
@@ -4715,8 +4724,9 @@ function renderSummaryPane(s){
   `;
 }
 
-const EXPERT_COLS = '62px 58px minmax(140px,1fr) 92px 50px 72px 34px';
-const OTHER_COLS = '62px 58px minmax(140px,1fr) 80px 90px 34px';
+const EXPERT_COLS = '22px 62px 58px minmax(140px,1fr) 92px 50px 72px 34px';
+const OTHER_COLS = '22px 62px 58px minmax(140px,1fr) 80px 90px 34px';
+const GRIP_HTML = (kind, idx) => `<div class="grip" title="Kéo để đổi vị trí (các dòng con đi kèm). Kéo sang trái/phải để đổi cấp." onpointerdown="startRowReorder(event,'${kind}',${idx})">⋮⋮</div>`;
 
 function renderExpertPane(s){
   const linked = s.ccgMode !== 'lumpsum';
@@ -4736,7 +4746,7 @@ function renderExpertPane(s){
   }
   const nums = computeExpertRowNumbers(s.expertRows);
   const an = analyzeExpertRows(s.expertRows);
-  html += `<div class="thead" style="grid-template-columns:${EXPERT_COLS}"><div class="ctr" style="text-align:center;">Cấp</div><div style="text-align:center;">STT</div><div>Công việc thực hiện</div><div>Mức CG</div><div style="text-align:center;">SL</div><div style="text-align:center;">Ngày công</div><div></div></div>`;
+  html += `<div class="thead" style="grid-template-columns:${EXPERT_COLS}"><div></div><div class="ctr" style="text-align:center;">Cấp</div><div style="text-align:center;">STT</div><div>Công việc thực hiện</div><div>Mức CG</div><div style="text-align:center;">SL</div><div style="text-align:center;">Ngày công</div><div></div></div>`;
   html += s.expertRows.map((r, idx) => {
     const d = r.depth || 0;
     const maxD = maxAllowedExpertDepth(s.expertRows, idx);
@@ -4747,7 +4757,8 @@ function renderExpertPane(s){
     const lv = a.hasChildren ? '<span style="color:#a8b2cb;">—</span>' : (r.levels || []).map(l => `<div>${esc(levelNameOf(l.levelId))}</div>`).join('');
     const qty = a.hasChildren ? '' : (r.levels || []).map(l => `<div>${l.quantity}</div>`).join('');
     const days = a.hasChildren ? '' : (r.levels || []).map(l => `<div>${l.days}</div>`).join('');
-    return `<div class="trow" style="grid-template-columns:${EXPERT_COLS}">
+    return `<div class="trow" data-ri="${idx}" style="grid-template-columns:${EXPERT_COLS}">
+      ${GRIP_HTML('expert', idx)}
       <div class="ctl">
         <button type="button" class="mini" ${d > 0 ? '' : 'disabled'} title="Giảm cấp" onclick="outdentExpertRow('${s.id}', ${idx})">‹</button>
         <button type="button" class="mini" ${d < maxD ? '' : 'disabled'} title="Tăng cấp (thành con của dòng trên)" onclick="indentExpertRow('${s.id}', ${idx})">›</button>
@@ -4785,12 +4796,13 @@ function renderOtherPane(s){
     return html;
   }
   const nums = computeRowNumbers(s.otherRows);
-  html += `<div class="thead" style="grid-template-columns:${OTHER_COLS}"><div style="text-align:center;">Cấp</div><div style="text-align:center;">STT</div><div>Vật tư, vật liệu</div><div style="text-align:center;">Đơn vị</div><div style="text-align:center;">Khối lượng</div><div></div></div>`;
+  html += `<div class="thead" style="grid-template-columns:${OTHER_COLS}"><div></div><div style="text-align:center;">Cấp</div><div style="text-align:center;">STT</div><div>Vật tư, vật liệu</div><div style="text-align:center;">Đơn vị</div><div style="text-align:center;">Khối lượng</div><div></div></div>`;
   html += s.otherRows.map((r, idx) => {
     const lines = String(r.desc || '').split('\n');
     const first = lines[0] || '(chưa nhập nội dung)';
     const more = lines.length > 1 ? `<span class="chip auto">+${lines.length - 1} dòng</span>` : '';
-    return `<div class="trow" style="grid-template-columns:${OTHER_COLS}">
+    return `<div class="trow" data-ri="${idx}" style="grid-template-columns:${OTHER_COLS}">
+      ${GRIP_HTML('other', idx)}
       <div class="ctl">
         <button type="button" class="mini" ${r.isSub ? '' : 'disabled'} title="Giảm cấp" onclick="updateOtherRow('${s.id}', ${idx}, 'isSub', false)">‹</button>
         <button type="button" class="mini" ${(!r.isSub && idx > 0) ? '' : 'disabled'} title="Là dòng con của dòng phía trên" onclick="updateOtherRow('${s.id}', ${idx}, 'isSub', true)">›</button>
@@ -4808,6 +4820,187 @@ function renderOtherPane(s){
       <button type="button" class="btn-g" onclick="importOtherCostsExcel('${s.id}')">Nhập từ Excel</button>
     </div></div>`;
   return html;
+}
+
+// ---------- Đổi vị trí dòng trong bảng Diễn giải chuyên gia / Chi phí khác ----------
+// Một dòng luôn di chuyển CÙNG các dòng con/cháu của nó (cả "khối"), để cấu trúc cha-con và
+// số thứ tự tự đánh lại không bị vỡ. Cấp của khối được giới hạn để danh sách luôn hợp lệ
+// (không nhảy cấp, không "cướp" dòng con của dòng khác).
+function rowListOf(s, kind){ return kind === 'expert' ? s.expertRows : s.otherRows; }
+function rowDepthOf(kind, r){ return kind === 'expert' ? (r.depth || 0) : (r.isSub ? 1 : 0); }
+function setRowDepthOf(kind, r, d){ if (kind === 'expert') r.depth = Math.max(0, d); else r.isSub = d > 0; }
+function rowMaxDepthCap(kind){ return kind === 'expert' ? 99 : 1; }
+function rowBlockEnd(kind, list, idx){
+  const d = rowDepthOf(kind, list[idx]);
+  let j = idx + 1;
+  while (j < list.length && rowDepthOf(kind, list[j]) > d) j++;
+  return j;
+}
+function prevSiblingStart(kind, list, idx){
+  const d = rowDepthOf(kind, list[idx]);
+  let k = idx - 1;
+  while (k >= 0 && rowDepthOf(kind, list[k]) > d) k--;
+  return (k >= 0 && rowDepthOf(kind, list[k]) === d) ? k : -1;
+}
+function nextSiblingStart(kind, list, idx){
+  const d = rowDepthOf(kind, list[idx]);
+  const e = rowBlockEnd(kind, list, idx);
+  return (e < list.length && rowDepthOf(kind, list[e]) === d) ? e : -1;
+}
+// Khoảng cấp hợp lệ khi chèn 1 khối vào vị trí gap g của danh sách "rest" (đã gỡ khối ra).
+function rowGapDepthRange(kind, rest, g){
+  const lo = g < rest.length ? rowDepthOf(kind, rest[g]) : 0;
+  const hi = Math.min(g > 0 ? rowDepthOf(kind, rest[g - 1]) + 1 : 0, rowMaxDepthCap(kind));
+  return [Math.min(lo, hi), hi];
+}
+// Gỡ khối [from, end) ra, chèn vào gap g của phần còn lại với cấp gốc newDepth. Trả về true nếu có đổi.
+function applyRowBlockMove(kind, sid, from, g, newDepth){
+  const s = detailSheets.find(x => x.id === sid);
+  if (!s) return false;
+  const list = rowListOf(s, kind);
+  const cur = rowModal && rowModal.kind === kind ? list[rowModal.idx] : null;
+  const end = rowBlockEnd(kind, list, from);
+  const block = list.slice(from, end);
+  const rest = list.slice(0, from).concat(list.slice(end));
+  const [lo, hi] = rowGapDepthRange(kind, rest, g);
+  const d0 = rowDepthOf(kind, block[0]);
+  const nd = Math.max(lo, Math.min(hi, newDepth));
+  if (g === from && nd === d0) return false;
+  const rel = block.map(r => rowDepthOf(kind, r) - d0);
+  block.forEach((r, i) => setRowDepthOf(kind, r, Math.min(nd + rel[i], rowMaxDepthCap(kind))));
+  const out = rest.slice(0, g).concat(block, rest.slice(g));
+  list.length = 0;
+  out.forEach(r => list.push(r));
+  if (cur) rowModal.idx = list.indexOf(cur);
+  renderDetailSheets();
+  render();
+  return true;
+}
+function moveRowBlockUp(kind, sid, idx){
+  const s = detailSheets.find(x => x.id === sid); if (!s) return;
+  const list = rowListOf(s, kind);
+  const p = prevSiblingStart(kind, list, idx);
+  if (p < 0) return;
+  applyRowBlockMove(kind, sid, idx, p, rowDepthOf(kind, list[idx]));
+}
+function moveRowBlockDown(kind, sid, idx){
+  const s = detailSheets.find(x => x.id === sid); if (!s) return;
+  const list = rowListOf(s, kind);
+  const n = nextSiblingStart(kind, list, idx);
+  if (n < 0) return;
+  const size = rowBlockEnd(kind, list, idx) - idx;
+  // gap tính trên danh sách đã gỡ khối: ngay sau khối của dòng cùng cấp kế tiếp
+  applyRowBlockMove(kind, sid, idx, rowBlockEnd(kind, list, n) - size, rowDepthOf(kind, list[idx]));
+}
+function modalMoveRow(dir){
+  const s = detailSheets.find(x => x.id === activeDetailTab);
+  if (!s || !rowModal) return;
+  if (dir < 0) moveRowBlockUp(rowModal.kind, s.id, rowModal.idx);
+  else moveRowBlockDown(rowModal.kind, s.id, rowModal.idx);
+}
+function moveRowControlsHtml(kind, list, idx){
+  const up = prevSiblingStart(kind, list, idx) >= 0;
+  const down = nextSiblingStart(kind, list, idx) >= 0;
+  const kids = rowBlockEnd(kind, list, idx) - idx - 1;
+  return `<div class="move-row">Vị trí:
+      <button type="button" class="btn-g" ${up ? '' : 'disabled'} title="Đổi chỗ với dòng cùng cấp phía trên" onclick="modalMoveRow(-1)">↑ Lên</button>
+      <button type="button" class="btn-g" ${down ? '' : 'disabled'} title="Đổi chỗ với dòng cùng cấp phía dưới" onclick="modalMoveRow(1)">↓ Xuống</button>
+      <span class="hint" style="font-size:12px;">${kids > 0 ? `Di chuyển kèm ${kids} dòng con. ` : ''}Có thể kéo biểu tượng ⋮⋮ ở đầu dòng trong bảng để đưa đến vị trí bất kỳ.</span>
+    </div>`;
+}
+// Kéo thả: giữ ⋮⋮ kéo lên/xuống để chọn vị trí; kéo sang phải/trái để tăng/giảm cấp. Esc để huỷ.
+function startRowReorder(e, kind, idx){
+  if (e.button !== 0 || rowModal) return;
+  const s = detailSheets.find(x => x.id === activeDetailTab);
+  if (!s) return;
+  e.preventDefault();
+  flushRender();
+  const list = rowListOf(s, kind);
+  const end = rowBlockEnd(kind, list, idx);
+  const block = list.slice(idx, end);
+  const rest = list.slice(0, idx).concat(list.slice(end));
+  const d0 = rowDepthOf(kind, list[idx]);
+  const handle = e.currentTarget;
+  const card = handle.closest('.tbl-card');
+  const rowEls = [...card.querySelectorAll('.trow[data-ri]')];
+  const restEls = rowEls.filter(el => { const i = +el.dataset.ri; return i < idx || i >= end; });
+  rowEls.forEach(el => { const i = +el.dataset.ri; if (i >= idx && i < end) el.classList.add('rd-src'); });
+  let scroller = card.parentElement;
+  while (scroller && scroller !== document.body){
+    const oy = getComputedStyle(scroller).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && scroller.scrollHeight > scroller.clientHeight) break;
+    scroller = scroller.parentElement;
+  }
+  const line = document.createElement('div');
+  line.className = 'rd-line';
+  line.innerHTML = '<span></span>';
+  document.body.appendChild(line);
+  document.body.classList.add('row-reordering');
+  handle.setPointerCapture(e.pointerId);
+  const x0 = e.clientX;
+  let lastX = e.clientX, lastY = e.clientY, target = null, raf = 0, done = false;
+  const nums = (arr) => kind === 'expert' ? computeExpertRowNumbers(arr) : computeRowNumbers(arr);
+  function update(){
+    let g = restEls.length;
+    for (let i = 0; i < restEls.length; i++){
+      const r = restEls[i].getBoundingClientRect();
+      if (lastY < r.top + r.height / 2){ g = i; break; }
+    }
+    const [lo, hi] = rowGapDepthRange(kind, rest, g);
+    const want = d0 + Math.round((lastX - x0) / 28);
+    const nd = Math.max(lo, Math.min(hi, want));
+    target = { g, nd };
+    const cr = card.getBoundingClientRect();
+    let y;
+    if (restEls.length === 0) y = rowEls[0].getBoundingClientRect().top;
+    else if (g < restEls.length) y = restEls[g].getBoundingClientRect().top;
+    else y = restEls[restEls.length - 1].getBoundingClientRect().bottom;
+    const txt = (rowEls[0].querySelector('.txt') || rowEls[0]).getBoundingClientRect();
+    const left = Math.min(cr.right - 120, txt.left + 8 + nd * (kind === 'expert' ? 20 : 20));
+    line.style.top = (y - 1) + 'px';
+    line.style.left = left + 'px';
+    line.style.width = Math.max(60, cr.right - 10 - left) + 'px';
+    // Nhãn: STT mới + cấp mới (tính thử trên bản sao, không đụng dữ liệu thật)
+    const trial = rest.slice(0, g).concat([{ depth: nd, isSub: nd > 0 }], rest.slice(g));
+    const no = nums(trial)[g];
+    const moved = !(g === idx && nd === d0);
+    line.querySelector('span').textContent = moved ? `Thả vào: STT ${no} · Cấp ${nd + 1}` : 'Vị trí hiện tại';
+    line.style.opacity = moved ? '1' : '.55';
+  }
+  function tick(){
+    raf = 0;
+    if (done) return;
+    if (scroller){
+      const sr = scroller.getBoundingClientRect();
+      const zone = 48;
+      let dy = 0;
+      if (lastY < sr.top + zone) dy = -Math.ceil((sr.top + zone - lastY) / 4);
+      else if (lastY > sr.bottom - zone) dy = Math.ceil((lastY - (sr.bottom - zone)) / 4);
+      if (dy){ scroller.scrollTop += dy; update(); raf = requestAnimationFrame(tick); }
+    }
+  }
+  const move = (ev) => { lastX = ev.clientX; lastY = ev.clientY; update(); if (!raf) raf = requestAnimationFrame(tick); };
+  const finish = (commit) => {
+    if (done) return;
+    done = true;
+    if (raf) cancelAnimationFrame(raf);
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', onUp);
+    handle.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('keydown', onKey, true);
+    line.remove();
+    document.body.classList.remove('row-reordering');
+    rowEls.forEach(el => el.classList.remove('rd-src'));
+    if (commit && target) applyRowBlockMove(kind, s.id, idx, target.g, target.nd);
+  };
+  const onUp = () => finish(true);
+  const onCancel = () => finish(false);
+  const onKey = (ev) => { if (ev.key === 'Escape'){ ev.preventDefault(); ev.stopPropagation(); finish(false); } };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', onUp);
+  handle.addEventListener('pointercancel', onCancel);
+  window.addEventListener('keydown', onKey, true);
+  update();
 }
 
 // ---------- Popup nhập chi tiết 1 dòng ----------
@@ -4963,6 +5156,7 @@ function renderRowModal(){
         <button type="button" class="btn-g" ${d > 0 ? '' : 'disabled'} onclick="outdentExpertRow('${s.id}', ${idx})">‹ Giảm cấp</button>
         <button type="button" class="btn-g" ${d < maxD ? '' : 'disabled'} onclick="indentExpertRow('${s.id}', ${idx})">Tăng cấp ›</button>
       </div>
+      ${moveRowControlsHtml('expert', s.expertRows, idx)}
       ${a.hasChildren ? `<p class="hint" style="font-size:12px;">Dòng này có dòng con nên tự cộng tổng các dòng con (các mức chuyên gia bị khoá).</p>` : `
         <label>Các mức chuyên gia tham gia công việc này</label>
         ${(r.levels || []).map((lv, li) => `
@@ -4990,7 +5184,8 @@ function renderRowModal(){
         <div><label>Khối lượng</label><input type="number" value="${r.quantity}" oninput="updateOtherRow('${s.id}', ${idx}, 'quantity', this.value)"></div>
         <div><label>Đơn giá (đ)</label><input type="number" value="${r.unitPrice}" oninput="updateOtherRow('${s.id}', ${idx}, 'unitPrice', this.value)"></div>
       </div>
-      ${idx > 0 ? `<div class="checkbox-line"><input type="checkbox" ${r.isSub ? 'checked' : ''} onchange="updateOtherRow('${s.id}', ${idx}, 'isSub', this.checked)"><label style="margin:0;">Là dòng con của dòng phía trên</label></div>` : ''}`;
+      ${idx > 0 ? `<div class="checkbox-line"><input type="checkbox" ${r.isSub ? 'checked' : ''} onchange="updateOtherRow('${s.id}', ${idx}, 'isSub', this.checked)"><label style="margin:0;">Là dòng con của dòng phía trên</label></div>` : ''}
+      ${moveRowControlsHtml('other', s.otherRows, idx)}`;
     extraBtns = `
       <button type="button" class="btn-g" onclick="modalInsertAfter(false)">+ Thêm dòng sau</button>
       <button type="button" class="btn-g" onclick="modalInsertAfter(true)">+ Thêm dòng con sau</button>`;
